@@ -15,6 +15,13 @@ if (!defined('BOOTSTRAP')) { die('Access denied'); }
 /** Hypay payment page / API entry point */
 if (!defined('HYPAY_API_URL')) { define('HYPAY_API_URL', 'https://pay.hyp.co.il/p/'); }
 
+// The longest address ever sent to Hyp, in bytes. Hyp's web server answers
+// anything whose request line is over 8190 bytes with "414 Request-URI Too
+// Long" (measured: 8150 passes, 8200 does not) - to the store and to the
+// customer's browser alike. Kept well below that, for whatever else stands
+// between the customer and Hyp.
+if (!defined('HYPAY_MAX_URL_LENGTH')) { define('HYPAY_MAX_URL_LENGTH', 6000); }
+
 /** CCode returned in the redirect when a J5 authorization was granted */
 if (!defined('HYPAY_CCODE_J5_AUTHORIZED')) { define('HYPAY_CCODE_J5_AUTHORIZED', '700'); }
 
@@ -863,6 +870,11 @@ function fn_hypay_clear_pending_checkout($order_id = 0)
  * With $can_pay the order itself is still waiting for its money (Incomplete),
  * and the button opens the payment form for it again. Without it - a declined
  * card - the button leads back to the checkout, where the cart still is.
+ *
+ * It informs, it does not alarm: calm colours, no red. The second button only
+ * closes the dialog, exactly as its X does (cm-notification-close is CS-Cart's
+ * own hook for that), and leaves the customer with the order they were
+ * editing.
  */
 function fn_hypay_notify_payment_not_completed($order_id, $can_pay = false, $retry_text = '')
 {
@@ -884,7 +896,7 @@ function fn_hypay_notify_payment_not_completed($order_id, $can_pay = false, $ret
         . '<div class="hypay-unpaid" ' . HYPAY_UNPAID_NOTICE_MARK . '="' . (int) $order_id . '">'
         . '<div class="hypay-unpaid__icon" aria-hidden="true">'
         . '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-        . '<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><path d="M15 14.5l3 3m0-3l-3 3"/></svg>'
+        . '<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>'
         . '</div>'
         . '<p class="hypay-unpaid__lead">' . __('hypay_unpaid_text', ['[order_id]' => (int) $order_id]) . '</p>'
         . '<div class="hypay-unpaid__hint">'
@@ -894,11 +906,29 @@ function fn_hypay_notify_payment_not_completed($order_id, $can_pay = false, $ret
         . '</div>'
         . '<a href="' . $button_url . '" class="hypay-unpaid__btn">'
         . __($can_pay ? 'hypay_unpaid_button_pay' : 'hypay_unpaid_button') . '</a>'
+        . '<a role="button" tabindex="0" class="hypay-unpaid__btn hypay-unpaid__btn--quiet cm-notification-close">'
+        . htmlspecialchars(fn_hypay_unpaid_edit_label(), ENT_QUOTES, 'UTF-8') . '</a>'
         . '</div>';
 
     // type I is the storefront's dialog (the one "added to cart" uses);
     // state K keeps it open until the customer closes it
     fn_set_notification('I', __('hypay_unpaid_title'), $html, 'K');
+}
+
+/**
+ * "Continue editing the order" - the button that closes the dialog. In the
+ * storefront's language even before the language variable has reached the
+ * database (the add-on was updated without a reinstall).
+ */
+function fn_hypay_unpaid_edit_label()
+{
+    $fallbacks = [
+        'he' => 'המשך לעריכת הזמנה',
+        'ru' => 'Продолжить редактирование заказа',
+    ];
+    $lang = strtolower(substr((string) (defined('CART_LANGUAGE') ? CART_LANGUAGE : 'en'), 0, 2));
+
+    return fn_hypay_text('hypay_unpaid_button_edit', $fallbacks[$lang] ?? 'Continue editing the order');
 }
 
 /** the "not placed" dialog while it is open: in <body>, and not hidden */
@@ -938,21 +968,24 @@ function fn_hypay_unpaid_notice_css()
         // the dialog itself, above the backdrop
         . '.cm-notification-content-extended:has(.hypay-unpaid){z-index:2147483001!important;border:0!important;border-radius:16px!important;'
         . 'overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.35)!important}'
-        . '.cm-notification-content-extended:has(.hypay-unpaid)>h1{color:#b42318;border-bottom:1px solid #f1f1f1}'
+        . '.cm-notification-content-extended:has(.hypay-unpaid)>h1{color:#1e3a5f;border-bottom:1px solid #eef2f6}'
         // the body
         . '.hypay-unpaid{box-sizing:border-box;max-width:520px;margin:0 auto;padding:12px 8px 6px;text-align:center;color:#1f2937;font-family:inherit}'
         . '.hypay-unpaid *{box-sizing:border-box}'
-        . '.hypay-unpaid__icon{width:72px;height:72px;margin:0 auto 18px;border-radius:50%;background:#fef3f2;color:#d92d20;'
-        . 'display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px #fffbfa}'
+        . '.hypay-unpaid__icon{width:72px;height:72px;margin:0 auto 18px;border-radius:50%;background:#e0edfb;color:#2f6fb7;'
+        . 'display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px #f3f8fe}'
         . '.hypay-unpaid__icon svg{width:34px;height:34px}'
         . '.hypay-unpaid__lead{margin:0 0 16px;font-size:17px;line-height:1.55;color:#101828}'
         . '.hypay-unpaid__hint{display:flex;gap:10px;align-items:flex-start;margin:0 0 22px;padding:12px 14px;border-radius:12px;'
-        . 'background:#fffaeb;border:1px solid #fedf89;color:#93370d;font-size:14px;line-height:1.5;text-align:start}'
+        . 'background:#f5f8fb;border:1px solid #dbe4ee;color:#475467;font-size:14px;line-height:1.5;text-align:start}'
         . '.hypay-unpaid__hint svg{flex:0 0 18px;width:18px;height:18px;margin-top:2px}'
-        . '.hypay-unpaid__btn{display:block;width:100%;padding:14px 20px;border-radius:12px;background:#d92d20;color:#fff!important;'
-        . 'font-size:16px;font-weight:600;line-height:1.2;text-decoration:none!important;box-shadow:0 6px 16px rgba(217,45,32,.28);'
-        . 'transition:background .15s,transform .15s}'
-        . '.hypay-unpaid__btn:hover,.hypay-unpaid__btn:focus{background:#b42318;transform:translateY(-1px)}'
+        . '.hypay-unpaid__btn{display:block;width:100%;padding:14px 20px;border-radius:12px;background:#2f6fb7;color:#fff!important;'
+        . 'font-size:16px;font-weight:600;line-height:1.2;text-decoration:none!important;cursor:pointer;'
+        . 'box-shadow:0 6px 16px rgba(47,111,183,.22);transition:background .15s,transform .15s}'
+        . '.hypay-unpaid__btn:hover,.hypay-unpaid__btn:focus{background:#265d9b;transform:translateY(-1px)}'
+        // the quiet one: closes the dialog, back to the order being edited
+        . '.hypay-unpaid__btn--quiet{margin-top:10px;background:#fff;color:#344054!important;border:1px solid #d0d5dd;box-shadow:none}'
+        . '.hypay-unpaid__btn--quiet:hover,.hypay-unpaid__btn--quiet:focus{background:#f5f8fb;transform:none}'
         . '@media (max-width:480px){.hypay-unpaid__lead{font-size:16px}.hypay-unpaid__icon{width:60px;height:60px}}'
         . '</style>';
 }
@@ -6088,6 +6121,14 @@ function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_i
         $result = ['raw' => ''];
         $info   = $signed['info'];
     } else {
+        // several orders full of products can make the request longer than
+        // Hyp takes: order lines then, one line for the lot at the worst
+        $fitted = fn_hypay_fit_request($params, [fn_hypay_link_hesh_desc($orders, false)]);
+        if ($fitted !== $params) {
+            hypay_log_always($order_id, 'link.create: request too long for Hyp, document lines shortened');
+            $params = $fitted;
+        }
+
         $result = fn_hypay_link_api_request($order_id, $params, 'link.create');
         $answer = $result['params'];
 
@@ -6382,19 +6423,84 @@ function fn_hypay_latin_name($name)
 }
 
 /**
- * APISign / SIGN, asked again with less when Hyp does not sign the first one.
+ * Is this address short enough for Hyp to take - from the store, and from the
+ * customer's browser? Measured the way the browser sends it. See
+ * HYPAY_MAX_URL_LENGTH.
+ */
+function hypay_url_fits($url)
+{
+    return strlen(hypay_browser_url($url)) <= HYPAY_MAX_URL_LENGTH;
+}
+
+/** the first $length characters of a text, never half a character */
+function hypay_cut_text($text, $length)
+{
+    $text = (string) $text;
+    if (function_exists('mb_substr')) {
+        return trim((string) mb_substr($text, 0, (int) $length, 'UTF-8'));
+    }
+    if (preg_match('/^.{0,' . (int) $length . '}/us', $text, $m)) {
+        return trim($m[0]);
+    }
+
+    return trim(substr($text, 0, (int) $length));
+}
+
+/**
+ * A Hyp request whose document lines fit into an address Hyp takes.
+ *
+ * The lines (heshDesc) are the only part of a request that grows with the
+ * order. While the address is too long they are replaced by the next shorter
+ * set of $fallbacks, and by a single line for the whole amount at the end.
+ * Every set must add up to the Amount, as the first one does.
+ *
+ * @param string[] $fallbacks shorter heshDesc values, longest first
+ */
+function fn_hypay_fit_request(array $params, array $fallbacks = [])
+{
+    if (!isset($params['heshDesc'])) {
+        return $params;
+    }
+
+    $title = hypay_sanitize_name(trim((string) ($params['Info'] ?? '')));
+    $fallbacks[] = '[0~' . ($title !== '' ? $title : 'Order ' . (int) ($params['Order'] ?? 0)) . '~1~'
+        . number_format((float) ($params['Amount'] ?? 0), 2, '.', '') . ']';
+
+    foreach ($fallbacks as $hesh_desc) {
+        if (hypay_url_fits(HYPAY_API_URL . '?' . http_build_query($params))) {
+            break;
+        }
+        if (strlen((string) $hesh_desc) < strlen((string) $params['heshDesc'])) {
+            $params['heshDesc'] = (string) $hesh_desc;
+        }
+    }
+
+    return $params;
+}
+
+/**
+ * APISign / SIGN, asked again with less when Hyp does not sign the first one
+ * - or signs an address too long to open.
  *
  * Everything goes to Hyp in the query string, and the payment page the
  * customer is sent to is that same query string signed. A big order - forty
- * lines of Hebrew product names, each letter six bytes once percent-encoded -
- * makes it over 10 KB, and Hyp drops a request that long without a word: the
- * answer is empty and the customer never sees the payment page.
+ * lines of product names, each Hebrew letter six bytes once percent-encoded -
+ * makes it several kilobytes, and Hyp's web server takes no address over
+ * 8190 bytes: it answers "Request-URI Too Long". A request over that was
+ * never signed; one just under it WAS signed, and the signed address, a
+ * little longer than the request, was then refused in the customer's browser
+ * - the customer saw that error instead of the payment page, every time they
+ * tried. So an address is used only if it fits HYPAY_MAX_URL_LENGTH, and a
+ * request that does not fit is not sent at all.
  *
- * So when the request is not signed it is made again, each time with less:
+ * When the request is not signed, or does not fit, it is made again, each
+ * time with less:
  *   1. the items as a single line "Info ~ 1 ~ amount" - the amount, and Hyp's
  *      check of the lines against it, stay the same;
  *   2. that, with the name, street and city in Latin letters as well, when Hyp
- *      answered nothing at all.
+ *      answered nothing at all;
+ *   3. that, without the street and city and with the names cut short, when
+ *      even the single line did not fit.
  * And whenever Hyp names a parameter it will not take ("Invalid characters in
  * ClientLName", CCode=16), the same request goes again without it - see
  * fn_hypay_fix_refused_field() - before anything else is given up.
@@ -6432,15 +6538,30 @@ function fn_hypay_sign_request($order_id, array $params, $label, array $order_id
         $attempts[isset($attempts['single line']) ? 'single line, latin' : 'latin'] = $latin;
     }
 
+    // the least a payment page needs - for an address still too long
+    $minimal = $latin;
+    unset($minimal['street'], $minimal['city']);
+    foreach (['ClientName', 'ClientLName', 'Info'] as $field) {
+        if (isset($minimal[$field])) {
+            $minimal[$field] = hypay_cut_text($minimal[$field], 40);
+        }
+    }
+    $attempts['minimal'] = $minimal;
+
     $order_ids = $order_ids ? $order_ids : [$order_id];
     $fixes     = []; // what Hyp refused, put plainly or left out: field => value, null = not sent
 
     $response = '';
     $answer   = [];
+    $too_long = false; // the attempt before this one did not fit into an address
     foreach ($attempts as $attempt => $request) {
         // Latin names only when Hyp said nothing: a refusal it explained is
         // put right by what it named
         if (substr($attempt, -5) === 'latin' && trim((string) ($answer['errMsg'] ?? '')) !== '') {
+            continue;
+        }
+        // the shortest request only for an address that was too long
+        if ($attempt === 'minimal' && !$too_long) {
             continue;
         }
         foreach ($fixes as $field => $value) {
@@ -6453,10 +6574,32 @@ function fn_hypay_sign_request($order_id, array $params, $label, array $order_id
 
         $label_attempt = $attempt;
         for ($tries = 0; $tries < 6; $tries++) {
+            // Hyp's server would only answer "Request-URI Too Long"
+            $length = strlen(HYPAY_API_URL . '?' . http_build_query($request));
+            if ($length > HYPAY_MAX_URL_LENGTH) {
+                hypay_log_always($order_id, $label . ': request too long for Hyp, not sent' . ($label_attempt === '' ? '' : ' (' . $label_attempt . ')'), [
+                    'length' => $length,
+                    'limit'  => HYPAY_MAX_URL_LENGTH,
+                ]);
+                $too_long = true;
+                break;
+            }
+
             $response = fn_hypay_sign_send($order_id, $request, $label, $label_attempt);
             if (fn_hypay_sign_ok($response)) {
-                return ['response' => $response, 'ok' => true, 'params' => $request];
+                // signed - but the customer's browser must be able to open it
+                if (hypay_url_fits(HYPAY_API_URL . '?' . $response)) {
+                    return ['response' => $response, 'ok' => true, 'params' => $request];
+                }
+                hypay_log_always($order_id, $label . ': signed address too long to open, trying again with less' . ($label_attempt === '' ? '' : ' (' . $label_attempt . ')'), [
+                    'length' => strlen(hypay_browser_url(HYPAY_API_URL . '?' . $response)),
+                    'limit'  => HYPAY_MAX_URL_LENGTH,
+                ]);
+                $too_long = true;
+                $response = '';
+                break;
             }
+            $too_long = false;
 
             $answer = [];
             parse_str($response, $answer);

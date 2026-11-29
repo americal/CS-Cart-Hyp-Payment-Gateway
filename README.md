@@ -968,6 +968,28 @@ The payment page opens with less detail rather than not at all. In EzCount
 payment links made without e-mail / SMS. Each attempt is logged with the
 length of the request and the HTTP status Hyp answered with.
 
+### «Request-URI Too Long» on the payment page *(1.3.3)*
+
+Hyp's web server takes no address longer than 8190 bytes (measured: 8150
+passes, 8200 is answered `414 Request-URI Too Long`). A request over that was
+never signed and fell back to the single line, as above. A request *just under*
+it was signed — and the signed address, a little longer than the request, was
+then refused in the customer's browser: order 157070 (37 products) showed the
+customer "Request-URI Too Long" instead of the payment page, on every attempt.
+
+No address longer than `HYPAY_MAX_URL_LENGTH` (6000 bytes) is used any more:
+
+* a request longer than that is not sent at all — the next, shorter one is;
+* a signed address longer than that is not given to the customer — the request
+  is signed again with the line items as the single line (`Order 157070`);
+* should even that not fit (an absurdly long name or address), a last attempt
+  goes without street and city and with the names cut to 40 characters;
+* a payment link Hyp sends (`payRequest`) gets one line per order, then one
+  line for the lot, when its products make the request too long.
+
+Whenever the lines are shortened for this reason it is written to the log even
+with debug mode off.
+
 ---
 
 ## 🔒 3-D Secure (3DS)
