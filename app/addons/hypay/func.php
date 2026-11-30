@@ -4956,8 +4956,13 @@ function fn_hypay_ensure_addon_settings()
 
     fn_hypay_repair_addon_texts();
 
-    if (fn_hypay_link_settings_installed()
-        || !function_exists('fn_update_addon_settings')
+    if (fn_hypay_link_settings_installed()) {
+        fn_hypay_add_missing_addon_settings();
+
+        return;
+    }
+
+    if (!function_exists('fn_update_addon_settings')
         || !class_exists('\Tygh\Addons\SchemesManager')
         || !class_exists('\Tygh\Settings')
     ) {
@@ -5021,6 +5026,165 @@ function fn_hypay_ensure_addon_settings()
         hypay_log(0, 'add-on settings added; payment link settings taken from payment method #' . $pp_id, $moved);
     } catch (\Throwable $e) {
         hypay_log(0, 'add-on settings: could not be added (' . $e->getMessage() . '), the payment link settings stay on the payment method');
+    }
+}
+
+/**
+ * Settings addon.xml has gained since the add-on's settings were created,
+ * added to them one by one - fn_hypay_ensure_addon_settings() creates the
+ * whole set only once, and CS-Cart itself brings new settings in only with a
+ * reinstall. Those already there, and their values, are not touched; the new
+ * ones get their default value, name and tooltip, and every setting its
+ * place in the order addon.xml lists them.
+ *
+ * Checked on the admin pages through the registry, which holds every setting
+ * that exists: addon.xml is read only when one of the newest is missing.
+ */
+function fn_hypay_add_missing_addon_settings()
+{
+    $newest  = ['link_list_check_minutes', 'link_products_usergroups', 'link_orders_usergroups'];
+    $missing = false;
+    foreach ($newest as $id) {
+        if (Registry::get('addons.hypay.' . $id) === null) {
+            $missing = true;
+            break;
+        }
+    }
+    if (!$missing || !class_exists('\Tygh\Settings') || !class_exists('\Tygh\Addons\SchemesManager')) {
+        return;
+    }
+
+    // addon.xml type -> the one-letter code settings_objects keeps
+    $type_codes = [
+        'header' => 'H', 'input' => 'I', 'selectbox' => 'S', 'multiple select' => 'M',
+        'checkbox' => 'C', 'textarea' => 'T', 'radiogroup' => 'R', 'multiple checkboxes' => 'N',
+        'password' => 'P', 'hidden' => 'D', 'selectable_box' => 'B',
+    ];
+
+    try {
+        $settings = \Tygh\Settings::instance();
+        $section  = $settings->getSectionByName('hypay', \Tygh\Settings::ADDON_SECTION);
+        if (empty($section['section_id'])) {
+            return;
+        }
+        $section_id = (int) $section['section_id'];
+
+        // the registry may only be behind the database: then nothing is missing
+        $present = db_get_fields(
+            "SELECT name FROM ?:settings_objects WHERE section_id = ?i AND name IN (?a)",
+            $section_id,
+            $newest
+        );
+        if (count(array_unique($present)) === count($newest)) {
+            return;
+        }
+
+        $scheme = \Tygh\Addons\SchemesManager::getScheme('hypay');
+        if (empty($scheme)) {
+            return;
+        }
+
+        $added = [];
+        foreach ((array) $scheme->getSections() as $tab) {
+            $tab_id = (int) db_get_field(
+                "SELECT section_id FROM ?:settings_sections WHERE parent_id = ?i AND name = ?s",
+                $section_id,
+                (string) $tab['id']
+            );
+            if ($tab_id <= 0) {
+                continue;
+            }
+
+            foreach (array_values((array) $scheme->getSettings($tab['id'])) as $index => $item) {
+                if (empty($item['id'])) {
+                    continue;
+                }
+                $name     = (string) $item['id'];
+                $position = isset($item['position']) ? (int) $item['position'] : $index * 10;
+
+                $object_id = (int) db_get_field(
+                    "SELECT object_id FROM ?:settings_objects WHERE section_id = ?i AND name = ?s",
+                    $section_id,
+                    $name
+                );
+                if ($object_id > 0) {
+                    // kept where addon.xml puts it, between the new ones
+                    db_query("UPDATE ?:settings_objects SET position = ?i WHERE object_id = ?i", $position, $object_id);
+                    continue;
+                }
+
+                $type = (string) ($item['type'] ?? '');
+                if (strlen($type) !== 1) {
+                    $type = $type_codes[strtolower($type)] ?? '';
+                }
+                if ($type === '') {
+                    hypay_log(0, 'add-on settings: "' . $name . '" not added, unknown type', $item['type'] ?? null);
+                    continue;
+                }
+
+                $default = $item['default_value'] ?? '';
+                if (is_array($default)) {
+                    $default = $default ? '#M#' . implode('=Y&', $default) . '=Y' : '';
+                }
+
+                db_query("INSERT INTO ?:settings_objects ?e", [
+                    'edition_type'   => (string) ($item['edition_type'] ?? 'ROOT'),
+                    'name'           => $name,
+                    'section_id'     => $section_id,
+                    'section_tab_id' => $tab_id,
+                    'type'           => $type,
+                    'value'          => (string) $default,
+                    'position'       => $position,
+                    'is_global'      => 'N',
+                    'handler'        => (string) ($item['handler'] ?? ''),
+                    'parent_id'      => 0,
+                ]);
+                $object_id = (int) db_get_field(
+                    "SELECT object_id FROM ?:settings_objects WHERE section_id = ?i AND name = ?s",
+                    $section_id,
+                    $name
+                );
+                if ($object_id <= 0) {
+                    hypay_log(0, 'add-on settings: "' . $name . '" could not be added');
+                    continue;
+                }
+
+                foreach ((array) ($item['translations'] ?? []) as $translation) {
+                    if (is_array($translation) && !empty($translation['lang_code'])) {
+                        $translation['object_id']   = $object_id;
+                        $translation['object_type'] = \Tygh\Settings::SETTING_DESCRIPTION;
+                        $settings->updateDescription($translation);
+                    }
+                }
+                foreach ((array) ($item['variants'] ?? []) as $variant_index => $variant) {
+                    if (!isset($variant['id']) || !method_exists($settings, 'updateVariant')) {
+                        continue;
+                    }
+                    $variant_id = (int) $settings->updateVariant([
+                        'object_id' => $object_id,
+                        'name'      => (string) $variant['id'],
+                        'position'  => isset($variant['position']) ? (int) $variant['position'] : $variant_index * 10,
+                    ]);
+                    foreach ((array) ($variant['translations'] ?? []) as $translation) {
+                        if ($variant_id > 0 && is_array($translation) && !empty($translation['lang_code'])) {
+                            $translation['object_id']   = $variant_id;
+                            $translation['object_type'] = \Tygh\Settings::VARIANT_DESCRIPTION;
+                            $settings->updateDescription($translation);
+                        }
+                    }
+                }
+
+                // this request goes on with it, the next reads it from the database
+                Registry::set('addons.hypay.' . $name, $type === 'M' ? [] : (string) $default);
+                $added[] = $name;
+            }
+        }
+
+        if ($added) {
+            hypay_log(0, 'add-on settings: new ones added', $added);
+        }
+    } catch (\Throwable $e) {
+        hypay_log(0, 'add-on settings: new ones could not be added: ' . $e->getMessage());
     }
 }
 
@@ -5225,6 +5389,29 @@ function fn_settings_variants_addons_hypay_link_payment_id()
     }
 
     return $variants;
+}
+
+/** the customer usergroups, for the "Usergroups: List ..." settings */
+function fn_hypay_link_usergroup_variants()
+{
+    $variants = [];
+    if (function_exists('fn_get_usergroups')) {
+        foreach ((array) fn_get_usergroups(['type' => 'C'], defined('DESCR_SL') ? DESCR_SL : CART_LANGUAGE) as $id => $group) {
+            $variants[(int) $id] = (string) ($group['usergroup'] ?? ('#' . $id));
+        }
+    }
+
+    return $variants;
+}
+
+function fn_settings_variants_addons_hypay_link_products_usergroups()
+{
+    return fn_hypay_link_usergroup_variants();
+}
+
+function fn_settings_variants_addons_hypay_link_orders_usergroups()
+{
+    return fn_hypay_link_usergroup_variants();
 }
 
 function fn_settings_variants_addons_hypay_link_order_statuses()
@@ -5983,7 +6170,7 @@ function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_i
 
     // the document's lines: as picked in the window, else as the payment
     // method sets them for this kind of deal
-    $line_items    = fn_hypay_link_line_items($line_items, $pp, $j5);
+    $line_items    = fn_hypay_link_line_items($line_items, $pp, $j5, $order_info);
     $list_products = ($line_items === 'list_products');
 
     $amounts = [];
@@ -6226,14 +6413,26 @@ function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_i
 /**
  * The lines of the document a link's payment produces, one of
  * list_products | list_orders: the one picked in the link window, or, when
- * nothing (valid) was, what the payment method sets for this kind of deal -
- * the regular setting for a charge, the J5 one for a hold.
+ * nothing (valid) was, what the payment link settings give the customer's
+ * usergroup (fn_hypay_link_group_line_items()), and failing that what the
+ * payment method sets for this kind of deal - the regular setting for a
+ * charge, the J5 one for a hold.
+ *
+ * @param array|null $order_info the order the link is for; null leaves the
+ *                               usergroups out (a link made before the choice)
  */
-function fn_hypay_link_line_items($picked, array $pp, $j5 = false)
+function fn_hypay_link_line_items($picked, array $pp, $j5 = false, $order_info = null)
 {
     $picked = (string) $picked;
     if ($picked === 'list_products' || $picked === 'list_orders') {
         return $picked;
+    }
+
+    if (is_array($order_info)) {
+        $by_group = fn_hypay_link_group_line_items($order_info);
+        if ($by_group !== '') {
+            return $by_group;
+        }
     }
 
     return hypay_ez_is_list_products_mode($pp, $j5 ? 'j5' : 'regular') ? 'list_products' : 'list_orders';
@@ -6245,6 +6444,68 @@ function fn_hypay_link_line_items($picked, array $pp, $j5 = false)
  * "Order #1234" line per order at its total. Either way they add up to the
  * amount of the link.
  */
+/**
+ * The document lines the payment link settings give the customer's usergroup:
+ * "Usergroups: List orders" and "Usergroups: List products". A customer in
+ * both gets List orders - a dealer is often in a general customer group as
+ * well. '' when the customer is in neither, or the settings name none: the
+ * payment method decides then.
+ *
+ * This is what the link window offers to begin with, whichever payment method
+ * the order was placed with; it can still be changed there for one link.
+ */
+/**
+ * A usergroup setting as a list of usergroup ids. The ids are numbers, so
+ * CS-Cart's [id => 'Y' | 'N'] cannot be told from a plain list by its keys,
+ * as fn_hypay_setting_list() does for status codes: a Y/N value marks it.
+ *
+ * @return int[]
+ */
+function fn_hypay_link_usergroup_setting($key)
+{
+    $value = fn_hypay_link_setting($key);
+    if (is_string($value) && strpos($value, '#M#') === 0) {
+        $parsed = [];
+        parse_str(substr($value, 3), $parsed);
+        $value = $parsed;
+    }
+    if (is_array($value)) {
+        $ids = [];
+        foreach ($value as $k => $v) {
+            if ($v === 'Y' || $v === 'N') {
+                if ($v === 'Y') {
+                    $ids[] = (int) $k;
+                }
+            } else {
+                $ids[] = (int) $v;
+            }
+        }
+    } else {
+        $ids = array_map('intval', fn_hypay_setting_list($value));
+    }
+
+    return array_values(array_unique(array_filter($ids)));
+}
+
+function fn_hypay_link_group_line_items(array $order_info)
+{
+    $orders_groups   = fn_hypay_link_usergroup_setting('link_orders_usergroups');
+    $products_groups = fn_hypay_link_usergroup_setting('link_products_usergroups');
+    if (!$orders_groups && !$products_groups) {
+        return '';
+    }
+
+    $groups = fn_hypay_get_order_usergroups($order_info);
+    if (array_intersect($groups, $orders_groups)) {
+        return 'list_orders';
+    }
+    if (array_intersect($groups, $products_groups)) {
+        return 'list_products';
+    }
+
+    return '';
+}
+
 function fn_hypay_link_hesh_desc(array $orders, $list_products = true)
 {
     $hesh_desc = '';
@@ -8722,8 +8983,10 @@ function fn_hypay_get_link_panel_data($order_id)
         // the document's lines: what the link was made with, and for a new
         // one the payment method's setting for each kind of deal
         'line_items'    => (string) ($link['line_items'] ?? ''),
-        'line_items_j4' => fn_hypay_link_line_items('', $pp_link, false),
-        'line_items_j5' => fn_hypay_link_line_items('', $pp_link, true),
+        // what the window picks to begin with: the customer's usergroup per
+        // the payment link settings, else the payment method
+        'line_items_j4' => fn_hypay_link_line_items('', $pp_link, false, $order_info),
+        'line_items_j5' => fn_hypay_link_line_items('', $pp_link, true, $order_info),
         // and, once it is paid, what it did produce (direct API)
         'document'      => ($state === 'paid') ? fn_hypay_get_order_document($order_id) : [],
         // a paid link without its document: why, and the button to issue it

@@ -489,6 +489,7 @@ the same for every link. They are:
 | *Link lifetime, days* | See **Link lifetime** below. |
 | *Order list: check payment links every, minutes* | How often the order list asks Hyp about the links still out (default 5; 0: never). See **How the payment reaches the order** below. |
 | *Document after a payment link is paid* | 320, 400 or none for every link, or *as the payment method sets* (that method's own EzCount setting). |
+| *Usergroups: List orders / Usergroups: List products* | Which document lines the link window starts on for a customer of these groups, whatever payment method the order was placed with. See **Document lines** below. |
 | *Customer's orders offered in the link* | See **Several orders, one link** below. |
 | *Order status after the link is paid* | The status every order of a paid link moves to; *as the payment method sets* = the method's success status; *do not change* = the orders keep the status they have. |
 | *Additional status after the link is paid* | The additional status every order of a paid link gets; *as the payment method sets* = the method's success additional status; *do not change* = none is set. |
@@ -799,10 +800,15 @@ The panel says in advance which document the payment will produce.
 
 **Document lines.** The link window asks how the document is itemized:
 *List products* (a line per product, plus shipping and discounts) or *Order
-number only* (one line per order, `Order #1234` at its total). It starts on the
-payment method's *Document line items* setting — the regular one for *Charge
-now (J4)*, the J5 one for *Hold only (J5)*, switching with the deal type until
-it is picked by hand. The choice is kept with the link and used for the Direct
+number only* (one line per order, `Order #1234` at its total). It starts on
+what the payment link settings give the customer's usergroup — *Usergroups:
+List orders* or *Usergroups: List products* (in both: List orders) — whatever
+payment method the order was placed with, for J4 and J5 alike. A customer in
+neither group starts on the payment method's *Document line items* setting —
+the regular one for *Charge now (J4)*, the J5 one for *Hold only (J5)*,
+switching with the deal type until it is picked by hand. *1.3.4: before, only
+the payment method decided — a dealer's order placed with the retail method
+started on List products.* The choice is kept with the link and used for the Direct
 API document issued when the link is paid, or when its J5 hold is captured;
 in integrated mode it decides the `heshDesc` lines of the document Hyp issues.
 
