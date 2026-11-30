@@ -181,6 +181,24 @@
         </div>
     {/if}
 
+    {* -------------------------------------------------------- number of payments
+       A charge (J4) only: the payment page takes exactly this many, and the
+       document states it. A J5 hold gets its payments when it is captured. *}
+    {if $hypay_lp_pick}
+        <div class="hypay-lp-card hypay-lp-payments">
+            <div class="hypay-lp-card__title">{__("hypay_link_payments")}</div>
+            <label class="hypay-lp-inline">
+                <select class="input-small hypay-lp-payments-input">
+                    {$hypay_lp_max = $hypay_link.max_payments|default:12}
+                    {for $hypay_lp_n = 1 to $hypay_lp_max}
+                        <option value="{$hypay_lp_n}" {if $hypay_lp_n == 1}selected="selected"{/if}>{$hypay_lp_n}</option>
+                    {/for}
+                </select>
+                <small class="muted">— {__("hypay_link_payments_desc")}</small>
+            </label>
+        </div>
+    {/if}
+
     {* ---------------------------------------------------------- document lines
        Picked anew with each deal type, from the payment method's setting for
        it, until somebody picks one here themselves *}
@@ -499,6 +517,8 @@
                 }
                 return 'j4';
             };
+            var payments_box = $q('.hypay-lp-payments');
+            var payments     = $q('.hypay-lp-payments-input');
             var line_items = function () {
                 for (var l = 0; l < lines.length; l++) {
                     if (lines[l].checked) { return lines[l].value; }
@@ -510,6 +530,7 @@
             }
             var sync_deal = function () {
                 var j5 = deal() === 'j5';
+                if (payments_box) { payments_box.style.display = j5 ? 'none' : ''; }
                 if (lines_box && !lines_set) {
                     var wanted = lines_box.getAttribute('data-default-' + deal());
                     for (var w = 0; w < lines.length; w++) { lines[w].checked = (lines[w].value === wanted); }
@@ -555,6 +576,7 @@
                     if (ids.length) { params.append('order_ids', ids.join(',')); }
                     params.append('deal', deal());
                     if (line_items()) { params.append('line_items', line_items()); }
+                    if (payments && deal() !== 'j5') { params.append('payments', payments.value); }
                 }
                 if (action === 'cancel' && !window.confirm(block.getAttribute('data-confirm-cancel'))) { return; }
                 // a second document for one payment is the one mistake that

@@ -5236,7 +5236,7 @@ function fn_hypay_repair_addon_texts()
         //    it on whenever one is added
         $canary = db_get_field(
             "SELECT COUNT(*) FROM ?:language_values WHERE name = ?s AND lang_code = ?s",
-            'hypay_link_doc_issue_confirm',
+            'hypay_link_payments_desc',
             CART_LANGUAGE
         );
         if (!$canary) {
@@ -6094,10 +6094,14 @@ function fn_hypay_link_credentials(array $pp)
  *                          always one of them
  * @param bool   $j5        hold the money on the card (J5) instead of charging
  *                          it (J4); captured later from the order's J5 block
+ * @param int    $payments  the number of payments picked in the link window
+ *                          (J4): the payment page takes exactly that many
+ *                          (Tash + FixTash), and the document states it. 0
+ *                          leaves it to the payment method's settings.
  *
  * @return bool
  */
-function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_ids = [], $j5 = false, $line_items = '', array $names = [])
+function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_ids = [], $j5 = false, $line_items = '', array $names = [], $payments = 0)
 {
     fn_hypay_ensure_schema();
 
@@ -6166,6 +6170,25 @@ function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_i
         fn_set_notification('E', __('error'), __('hypay_link_error_j5_single'));
 
         return false;
+    }
+
+    // The number of payments picked in the window, for a charge: the page
+    // takes exactly that many, so the customer cannot pick another and the
+    // document knows it even when the customer's return never comes. Set on
+    // the method's settings for this link alone - the payment request, the
+    // signed page and the link row all read them from there. A J5 hold keeps
+    // the method's settings: its payments are chosen when it is captured.
+    $payments = (int) $payments;
+    if (!$j5 && $payments > 0) {
+        $payments = min($payments, fn_hypay_link_max_payments($pp));
+        $pp['tash']    = $payments;
+        $pp['fixtash'] = 'Y';
+        // one payment is not instalments: a credit tashType (6) on it would
+        // only give Hyp a reason to refuse
+        if ($payments === 1) {
+            unset($pp['tashtype']);
+        }
+        hypay_log($order_id, 'link: number of payments picked in the window', ['payments' => $payments]);
     }
 
     // the document's lines: as picked in the window, else as the payment
@@ -6411,6 +6434,17 @@ function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_i
         : __('hypay_link_created_ok', ['[sent_to]' => $sent_to]));
 
     return true;
+}
+
+/**
+ * The most payments the link window offers: the payment method's Tash when it
+ * allows more, 12 otherwise - the usual ceiling of regular instalments.
+ */
+function fn_hypay_link_max_payments(array $pp)
+{
+    $tash = (isset($pp['tash']) && trim((string) $pp['tash']) !== '') ? (int) $pp['tash'] : 0;
+
+    return min(36, max(12, $tash));
 }
 
 /**
@@ -9005,6 +9039,8 @@ function fn_hypay_get_link_panel_data($order_id)
         // when they do and the customer simply has none
         'statuses_set'  => !empty(fn_hypay_link_order_statuses($pp_link)),
         'can_create'    => ($state !== 'active' && $state !== 'paid' && $order_total > 0),
+        // the number of payments the window offers (J4), 1 picked to begin with
+        'max_payments'  => fn_hypay_link_max_payments($pp_link),
         // what the payment will produce, so nobody is surprised afterwards
         'doc_type'      => fn_hypay_link_panel_doc_type($pp_link),
         // the document's lines: what the link was made with, and for a new

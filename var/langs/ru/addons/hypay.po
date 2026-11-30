@@ -1371,6 +1371,14 @@ msgctxt "Languages::hypay_link_client_name_hint"
 msgid "Hyp sends a link only with a name in Latin letters: check it, and correct it if the transliteration got it wrong."
 msgstr "Hyp отправляет ссылку только с именем латиницей: проверьте его и исправьте, если транслитерация вышла неточной."
 
+msgctxt "Languages::hypay_link_payments"
+msgid "Number of payments"
+msgstr "Количество платежей"
+
+msgctxt "Languages::hypay_link_payments_desc"
+msgid "the customer pays in exactly this number of payments, and the document states it"
+msgstr "клиент платит ровно этим числом платежей, и оно указывается в документе"
+
 msgctxt "Languages::hypay_link_line_items"
 msgid "Document lines"
 msgstr "Строки документа"

@@ -818,6 +818,14 @@ started on List products.* The choice is kept with the link and used for the Dir
 API document issued when the link is paid, or when its J5 hold is captured;
 in integrated mode it decides the `heshDesc` lines of the document Hyp issues.
 
+**Number of payments.** For *Charge now (J4)* the link window asks for the
+number of payments, 1 to the payment method's *Max payments (Tash)* (at least
+12), **1 picked to begin with**. The link goes out with `Tash=N` and
+`FixTash=True` for that link alone: the customer pays in exactly N payments,
+and the document states N even when the customer's return never comes (a link
+found paid by LIST). With 1, the method's `tashType` is left out. A J5 hold
+keeps the method's settings — its payments are chosen when it is captured.
+
 **Safeguards**
 
 - A link is offered for an order that has no document attached yet — a tax
