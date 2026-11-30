@@ -6368,6 +6368,9 @@ function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_i
         'kind'           => $kind,
         'j5'             => $j5 ? 'Y' : 'N',
         'line_items'     => $line_items,
+        // the number of payments, when the payment page leaves the customer
+        // no choice; 0 when the customer picks it - only the return says then
+        'card_payments'  => fn_hypay_link_fixed_payments($pp),
         'created_at'     => TIME,
         'checked_at'     => TIME,
         'last_error'     => '',
@@ -6408,6 +6411,30 @@ function fn_hypay_link_create($order_id, $email = '', $cell = '', array $order_i
         : __('hypay_link_created_ok', ['[sent_to]' => $sent_to]));
 
     return true;
+}
+
+/**
+ * The number of payments a link's payment page leaves the customer no choice
+ * about, from the payment method's instalment settings the link is created
+ * with: FixTash with Tash - exactly Tash payments; Tash 1 - one payment.
+ * Kept on the link, it is what the document states when the customer's
+ * return - the only answer Hyp gives with the number of payments - never
+ * comes (a link found paid by LIST). A return that does come overwrites it.
+ *
+ * @return int 0 when the customer chooses (Tash > 1 without FixTash), or
+ *             when Tash is not set and the terminal's own default applies
+ */
+function fn_hypay_link_fixed_payments(array $pp)
+{
+    $tash = (isset($pp['tash']) && trim((string) $pp['tash']) !== '') ? (int) $pp['tash'] : 0;
+    if ($tash <= 0) {
+        return 0;
+    }
+    if ($tash === 1 || ($pp['fixtash'] ?? 'N') === 'Y') {
+        return $tash;
+    }
+
+    return 0;
 }
 
 /**

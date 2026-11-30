@@ -724,6 +724,12 @@ Each EzCount mode has its own **Document after a payment link is paid** setting:
     out — it never claims "1 payment" for a deal it knows nothing about. If
     getToken fails (no token permission on the terminal), the document goes
     out without the card, as before. Should it fail, the sweep tries again.
+    The number of payments is stated when the payment page left the customer
+    no choice — *FixTash* with *Max payments (Tash)* N (exactly N),
+    or *Max payments (Tash)* 1 — and kept on the link when it is created. When the
+    customer picks it, only the return carries it: no other Hyp answer does
+    (LIST has no such field, and Hyp Pay has no transaction lookup), so the
+    document leaves it out.
     *1.3.1 waited 15 minutes for the customer's return, 1.3.2 two, hoping for
     the card details. On the live store that return never came — not once in
     three months, against a dozen link payments found by LIST — so the wait
