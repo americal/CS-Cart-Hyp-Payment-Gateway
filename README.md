@@ -489,6 +489,7 @@ the same for every link. They are:
 | *Link lifetime, days* | See **Link lifetime** below. |
 | *Order list: check payment links every, minutes* | How often the order list asks Hyp about the links still out (default 5; 0: never). See **How the payment reaches the order** below. |
 | *Document after a payment link is paid* | 320, 400 or none for every link, or *as the payment method sets* (that method's own EzCount setting). |
+| *Usergroups: List orders / Usergroups: List products* | Which document lines the link window starts on for a customer of these groups, whatever payment method the order was placed with. See **Document lines** below. |
 | *Customer's orders offered in the link* | See **Several orders, one link** below. |
 | *Order status after the link is paid* | The status every order of a paid link moves to; *as the payment method sets* = the method's success status; *do not change* = the orders keep the status they have. |
 | *Additional status after the link is paid* | The additional status every order of a paid link gets; *as the payment method sets* = the method's success additional status; *do not change* = none is set. |
@@ -715,9 +716,20 @@ Each EzCount mode has its own **Document after a payment link is paid** setting:
     of payments the return reports.
   - Recorded from the **LIST lookup**: the document is issued **at once**, in
     the same request that found the payment. LIST says that the link was paid,
-    not how, so the document carries the transaction number but neither the
-    card nor the number of payments — it never claims "1 payment" for a deal
-    it knows nothing about. Should it fail, the sweep tries again.
+    not how. The card number is asked of Hyp right before the document
+    (`getToken` with the transaction number: Hyp's token ends in the card's
+    last 4 digits), so the document and the order's payment information carry
+    `****1234`; the digits are kept on the link. The brand and the number of
+    payments are in no answer Hyp gives the store, so the document leaves them
+    out — it never claims "1 payment" for a deal it knows nothing about. If
+    getToken fails (no token permission on the terminal), the document goes
+    out without the card, as before. Should it fail, the sweep tries again.
+    The number of payments is stated when the payment page left the customer
+    no choice — *FixTash* with *Max payments (Tash)* N (exactly N),
+    or *Max payments (Tash)* 1 — and kept on the link when it is created. When the
+    customer picks it, only the return carries it: no other Hyp answer does
+    (LIST has no such field, and Hyp Pay has no transaction lookup), so the
+    document leaves it out.
     *1.3.1 waited 15 minutes for the customer's return, 1.3.2 two, hoping for
     the card details. On the live store that return never came — not once in
     three months, against a dozen link payments found by LIST — so the wait
@@ -794,12 +806,25 @@ The panel says in advance which document the payment will produce.
 
 **Document lines.** The link window asks how the document is itemized:
 *List products* (a line per product, plus shipping and discounts) or *Order
-number only* (one line per order, `Order #1234` at its total). It starts on the
-payment method's *Document line items* setting — the regular one for *Charge
-now (J4)*, the J5 one for *Hold only (J5)*, switching with the deal type until
-it is picked by hand. The choice is kept with the link and used for the Direct
+number only* (one line per order, `Order #1234` at its total). It starts on
+what the payment link settings give the customer's usergroup — *Usergroups:
+List orders* or *Usergroups: List products* (in both: List orders) — whatever
+payment method the order was placed with, for J4 and J5 alike. A customer in
+neither group starts on the payment method's *Document line items* setting —
+the regular one for *Charge now (J4)*, the J5 one for *Hold only (J5)*,
+switching with the deal type until it is picked by hand. *1.3.4: before, only
+the payment method decided — a dealer's order placed with the retail method
+started on List products.* The choice is kept with the link and used for the Direct
 API document issued when the link is paid, or when its J5 hold is captured;
 in integrated mode it decides the `heshDesc` lines of the document Hyp issues.
+
+**Number of payments.** For *Charge now (J4)* the link window asks for the
+number of payments, 1 to the payment method's *Max payments (Tash)* (at least
+12), **1 picked to begin with**. The link goes out with `Tash=N` and
+`FixTash=True` for that link alone: the customer pays in exactly N payments,
+and the document states N even when the customer's return never comes (a link
+found paid by LIST). With 1, the method's `tashType` is left out. A J5 hold
+keeps the method's settings — its payments are chosen when it is captured.
 
 **Safeguards**
 
