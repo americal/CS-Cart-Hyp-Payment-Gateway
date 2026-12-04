@@ -1169,6 +1169,14 @@ msgctxt "Languages::hypay_link_client_name_hint"
 msgid "Hyp sends a link only with a name in Latin letters: check it, and correct it if the transliteration got it wrong."
 msgstr "Hyp שולח קישור רק עם שם באותיות לטיניות: בדקו אותו ותקנו אם התעתיק לא מדויק."
 
+msgctxt "Languages::hypay_link_payments"
+msgid "Number of payments"
+msgstr "מספר תשלומים"
+
+msgctxt "Languages::hypay_link_payments_desc"
+msgid "the customer pays in exactly this number of payments, and the document states it"
+msgstr "הלקוח משלם בדיוק במספר תשלומים זה, והוא מצוין במסמך"
+
 msgctxt "Languages::hypay_link_line_items"
 msgid "Document lines"
 msgstr "שורות המסמך"
@@ -1509,3 +1517,23 @@ msgstr "ההזמנה שולמה בקישור תשלום אך אין לה מסמ�
 msgctxt "Languages::hypay_link_doc_issue_confirm"
 msgid "Before issuing: make sure EzCount has no document for transaction [trans] yet - otherwise this payment gets two documents. Issue the document now?"
 msgstr "לפני ההפקה: ודאו שב-EzCount עדיין אין מסמך לעסקה [trans] - אחרת לתשלום אחד יהיו שני מסמכים. להפיק את המסמך עכשיו?"
+
+msgctxt "SettingsOptions::hypay::link_line_items_header"
+msgid "Document lines by customer group"
+msgstr "שורות המסמך לפי קבוצת לקוח"
+
+msgctxt "SettingsOptions::hypay::link_orders_usergroups"
+msgid "Usergroups: List orders"
+msgstr "קבוצות: List orders"
+
+msgctxt "SettingsTooltips::hypay::link_orders_usergroups"
+msgid "Customers in these groups get \"List orders\" (one line per order) preselected in the payment link window, whichever payment method the order was placed with. A customer in both lists gets List orders. Customers in neither: as the payment method sets. It can still be changed in the window for one link."
+msgstr "ללקוחות בקבוצות אלה ייבחר כברירת מחדל \"List orders\" (שורה אחת לכל הזמנה) בחלון קישור התשלום, בכל אמצעי תשלום שבו בוצעה ההזמנה. לקוח שנמצא בשתי הרשימות מקבל List orders. לקוחות שאינם באף אחת - לפי הגדרות אמצעי התשלום. עדיין אפשר לשנות בחלון עבור קישור מסוים."
+
+msgctxt "SettingsOptions::hypay::link_products_usergroups"
+msgid "Usergroups: List products"
+msgstr "קבוצות: List products"
+
+msgctxt "SettingsTooltips::hypay::link_products_usergroups"
+msgid "Customers in these groups get \"List products\" (one line per product) preselected in the payment link window, whichever payment method the order was placed with. Customers in neither list: as the payment method sets."
+msgstr "ללקוחות בקבוצות אלה ייבחר כברירת מחדל \"List products\" (שורה לכל מוצר) בחלון קישור התשלום, בכל אמצעי תשלום שבו בוצעה ההזמנה. לקוחות שאינם באף אחת מהרשימות - לפי הגדרות אמצעי התשלום."

@@ -109,7 +109,10 @@ if (in_array($mode, ['link_create', 'link_cancel', 'link_check', 'link_issue_doc
             [
                 'first' => (string) ($_REQUEST['client_fname'] ?? ''),
                 'last'  => (string) ($_REQUEST['client_lname'] ?? ''),
-            ]
+            ],
+            // the number of payments picked in the window (J4); 0: as the
+            // payment method sets
+            max(0, (int) ($_REQUEST['payments'] ?? 0))
         );
     } elseif ($mode === 'link_issue_doc') {
         // the document of the paid link, now - a paid link does not expire
