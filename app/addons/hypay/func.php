@@ -2498,6 +2498,17 @@ function hypay_ez_int_doc_params(array $pp, $order_info, array $ez_customer)
  * EzCount (Direct API) document
  * ==========================================================================*/
 
+/** EzCount's "You are sending the same transaction_id in parallel" (errNum 3.1) */
+function hypay_ez_is_parallel_refusal($response)
+{
+    if (!is_object($response) || !empty($response->success)) {
+        return false;
+    }
+
+    return (string) ($response->errNum ?? '') === '3.1'
+        || stripos((string) ($response->errMsg ?? ''), 'in parallel') !== false;
+}
+
 /** Does a createDoc answer name a document (by number or, for one it already had, by UUID)? */
 function hypay_ez_response_has_document($response)
 {
@@ -2596,6 +2607,94 @@ function hypay_ez_failure_is_definite(array $resp)
         && property_exists($json, 'success') && empty($json->success)
         && !empty($json->errMsg)
         && empty($json->doc_number);
+}
+
+/**
+ * One createDoc at a time per transaction, across every PHP process.
+ *
+ * The same payment can reach the store twice at the same moment - the browser
+ * sends the return twice (a double tap, a reload, iOS restoring the tab), the
+ * order page and the cron both find a paid link. Each request saw no document
+ * yet and sent createDoc with the same transaction_id, and EzCount refuses the
+ * second one ("You are sending the same transaction_id in parallel, this might
+ * escalate to a DOS attack and you will be blocked", errNum 3.1) and e-mails
+ * the shop about it. A MySQL named lock makes the second request wait for the
+ * first; it then finds the document and does not ask for it again.
+ *
+ * The lock is the server's, so it holds for every PHP worker, and MySQL frees
+ * it by itself should the request die while holding it.
+ *
+ * @return string|false the lock's name to release, false when it could not be
+ *                      had within $wait seconds (another request is still on it)
+ */
+function hypay_ez_doc_lock($transaction_id, $order_id, $wait = 30)
+{
+    $key  = trim((string) $transaction_id) !== '' ? 't' . trim((string) $transaction_id) : 'o' . (int) $order_id;
+    $name = 'hypay_ezdoc_' . substr(md5((string) Registry::get('config.db_name') . '|' . (string) Registry::get('config.table_prefix') . '|' . $key), 0, 40);
+
+    try {
+        $got = db_get_field('SELECT GET_LOCK(?s, ?i)', $name, (int) $wait);
+    } catch (\Throwable $e) {
+        // no named locks on this server: go on as before rather than issue nothing
+        hypay_log_always($order_id, 'ezcount.createDoc: lock unavailable', $e->getMessage());
+
+        return '';
+    }
+    if ($got === null || $got === '') {
+        // an error inside MySQL, not a busy lock
+        return '';
+    }
+
+    return (string) $got === '1' ? $name : false;
+}
+
+/** release what hypay_ez_doc_lock() took */
+function hypay_ez_doc_unlock($name)
+{
+    if (is_string($name) && $name !== '') {
+        try {
+            db_query('SELECT RELEASE_LOCK(?s)', $name);
+        } catch (\Throwable $e) {
+            // the connection ending frees it anyway
+        }
+    }
+}
+
+/**
+ * The document this transaction already has - recorded on the order by an
+ * earlier request, or reported by EzCount's webhook. Empty when there is none.
+ *
+ * @return array the order's document record (fn_hypay_record_order_document)
+ */
+function hypay_ez_existing_document($order_id, $transaction_id, array $doc_order_ids)
+{
+    $transaction_id = trim((string) $transaction_id);
+    if ($transaction_id === '') {
+        return [];
+    }
+
+    $doc = fn_hypay_get_order_document($order_id);
+    if ($doc && (string) ($doc['transaction_id'] ?? '') === $transaction_id) {
+        return $doc;
+    }
+
+    $known = fn_hypay_ezcount_webhook_document($transaction_id);
+    if ($known) {
+        $doc_log = [
+            'ezcount_invoice_id'       => (string) ($known['doc_number'] ?? ''),
+            'ezcount_invoice_url'      => (string) ($known['pdf_link'] ?? ''),
+            'ezcount_invoice_doc_uuid' => (string) ($known['doc_uuid'] ?? ''),
+            'invoice_type'             => (string) ($known['doc_type'] ?? ''),
+            'transaction_id'           => $transaction_id,
+        ];
+        if (!$doc) {
+            fn_hypay_record_order_document($doc_order_ids, $doc_log);
+        }
+
+        return $doc ?: $doc_log;
+    }
+
+    return [];
 }
 
 /**
@@ -2790,7 +2889,44 @@ function fn_hypay_create_ezcount_doc($order_id, $order_info, array $pp, array $c
     if (!empty($payload_log['created_by_api_key'])) { $payload_log['created_by_api_key'] = substr($payload['created_by_api_key'], 0, 6) . '***'; }
     hypay_log($order_id, 'ezcount.createDoc payload', $payload_log);
 
-    // 7) fire in the hole
+    // 7) fire in the hole - one request per transaction at a time
+    $lock = hypay_ez_doc_lock($payload['transaction_id'], $order_id);
+    if ($lock === false) {
+        // another request has been issuing this very document for half a
+        // minute: it will record it; asking again now is what EzCount refuses
+        $GLOBALS['HYPAY_LAST_DOC_ERROR']    = 'another request is issuing this document right now';
+        $GLOBALS['HYPAY_LAST_DOC_DEFINITE'] = false;
+        hypay_log_always($order_id, 'ezcount.createDoc skipped: another request is issuing it', ['transaction_id' => $payload['transaction_id']]);
+
+        return false;
+    }
+
+    try {
+        // what the request that held the lock before this one has issued
+        $existing = hypay_ez_existing_document($order_id, $payload['transaction_id'], $doc_order_ids);
+        if ($existing) {
+            hypay_log_always($order_id, 'ezcount.createDoc skipped: the transaction has its document already', [
+                'transaction_id' => $payload['transaction_id'],
+                'doc_number'     => $existing['ezcount_invoice_id'] ?? '',
+            ]);
+
+            return $existing;
+        }
+
+        return hypay_ez_send_create_doc($order_id, $create_url, $payload, $doc_type, $doc_order_ids, $ez_env, $ez_ua_uuid);
+    } finally {
+        hypay_ez_doc_unlock($lock);
+    }
+}
+
+/**
+ * The createDoc call of fn_hypay_create_ezcount_doc(), made while it holds the
+ * transaction's lock; the document recorded on its orders.
+ *
+ * @return array|false document info on success
+ */
+function hypay_ez_send_create_doc($order_id, $create_url, array $payload, $doc_type, array $doc_order_ids, $ez_env, $ez_ua_uuid)
+{
     $resp = hypay_curl_json($order_id, $create_url, $payload, []);
     $create_response = $resp['json'];
 
@@ -2800,6 +2936,25 @@ function fn_hypay_create_ezcount_doc($order_id, $order_info, array $pp, array $c
     // asked again with a transaction_id it already has, EzCount does not create
     // a new document but points to the original one.
     $ok = hypay_ez_response_has_document($create_response);
+    if (!$ok && hypay_ez_is_parallel_refusal($create_response)) {
+        // A request this lock cannot see (another installation, an old copy
+        // of the add-on) is issuing it. Not an error of the customer's: the
+        // document is that request's to record; give it a moment to appear.
+        hypay_log_always($order_id, 'ezcount.createDoc: EzCount says the transaction is being issued in parallel', [
+            'transaction_id' => $payload['transaction_id'],
+        ]);
+        for ($i = 0; $i < 5; $i++) {
+            sleep(2);
+            $existing = hypay_ez_existing_document($order_id, $payload['transaction_id'], $doc_order_ids);
+            if ($existing) {
+                return $existing;
+            }
+        }
+        $GLOBALS['HYPAY_LAST_DOC_ERROR']    = 'EzCount: the same transaction is being issued in parallel';
+        $GLOBALS['HYPAY_LAST_DOC_DEFINITE'] = false;
+
+        return false;
+    }
     if (!$ok) {
         $last_error = isset($create_response->errMsg) ? (string) $create_response->errMsg : ('HTTP ' . $resp['http_code'] . '; body=' . $resp['body']);
         $GLOBALS['HYPAY_LAST_DOC_ERROR']    = 'EzCount createDoc failed: ' . $last_error;
@@ -2844,6 +2999,8 @@ function fn_hypay_create_ezcount_doc($order_id, $order_info, array $pp, array $c
             'ezcount_invoice_url'      => (string) ($create_response->pdf_link ?? ''),
             'ezcount_invoice_doc_uuid' => $doc_uuid,
             'invoice_type'             => (string) $doc_type,
+            // what tells a second request for the same payment that it is done
+            'transaction_id'           => (string) $payload['transaction_id'],
         ];
         fn_hypay_record_order_document($doc_order_ids, $doc_log);
         hypay_log($order_id, 'ezcount.createDoc SUCCESS', $doc_log + ['orders' => $doc_order_ids]);
