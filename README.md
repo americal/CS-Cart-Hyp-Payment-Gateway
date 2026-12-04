@@ -1017,7 +1017,7 @@ with debug mode off.
 
 ---
 
-## 🧾 One document per payment, even when the payment arrives twice *(1.3.3)*
+## 🧾 One document per payment, even when the payment arrives twice *(1.3.5)*
 
 The same payment can reach the store twice at the same moment: the browser
 sends Hyp's return twice (a double tap, a reload, iOS restoring the tab), or
