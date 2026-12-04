@@ -992,6 +992,31 @@ with debug mode off.
 
 ---
 
+## 🧾 One document per payment, even when the payment arrives twice *(1.3.3)*
+
+The same payment can reach the store twice at the same moment: the browser
+sends Hyp's return twice (a double tap, a reload, iOS restoring the tab), or
+the order page and the cron both find a paid link. Each request saw no
+document yet and sent `createDoc` with the same `transaction_id`; EzCount
+refused the second one with *"You are sending the same transaction_id in
+parallel, this might escalate to a DOS attack and you will be blocked"*
+(`errNum 3.1`) and e-mailed the shop (order 157211).
+
+Now:
+
+* `createDoc` runs under a MySQL named lock (`GET_LOCK`) per transaction, so a
+  second request waits for the first instead of racing it;
+* once it has the lock it checks whether the transaction already has its
+  document - on the order (the record now keeps the `transaction_id`) or from
+  EzCount's webhook - and if so records that one and sends nothing;
+* a request still waiting after 30 seconds gives up without sending; a payment
+  link's document is then tried again later and finds the document there;
+* should EzCount still answer `3.1` (a request the lock cannot see), it is not
+  shown to the customer as an error: the add-on waits for the other request's
+  document to appear.
+
+---
+
 ## 🔒 3-D Secure (3DS)
 
 **There is no 3DS setting in this add-on, for J5 or for anything else — by design.**
